@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude sessions — telemetry</title>
+<style>
+  :root { --bg:#fafaf8; --panel:#fff; --line:#e3e1dc; --muted:#6b6860; --ink:#22211e;
+          --accent:#b5542d; --sel:#f6ece6; --tool:#f3f4f6; --err:#b42318; --ok:#2f7d4f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1c1b19; --panel:#242320; --line:#3a3833; --muted:#a29e94; --ink:#ecebe7;
+            --accent:#e08a62; --sel:#3a2d26; --tool:#2c2b28; --err:#f07a6e; --ok:#79c597; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink);
+         display:grid; grid-template-columns:minmax(320px, 30%) 1fr; height:100vh; }
+  aside { border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  aside header { padding:12px; border-bottom:1px solid var(--line); }
+  h1 { font-size:15px; margin:0 0 8px; }
+  input[type=search] { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px;
+         background:var(--panel); color:var(--ink); font:inherit; }
+  .sortbar { margin-top:8px; font-size:12px; color:var(--muted); display:flex; gap:8px; align-items:center; }
+  .sortbar button { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--ink);
+         border-radius:4px; padding:1px 6px; cursor:pointer; }
+  #stop { margin-left:auto; border-color:var(--err); color:var(--err); }
+  .sortbar button.on { border-color:var(--accent); color:var(--accent); }
+  #list { overflow:auto; flex:1; }
+  .s { padding:10px 12px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .s:hover { background:var(--panel); }
+  .s.sel { background:var(--sel); }
+  .meta { font-size:12px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 10px; }
+  .meta b { color:var(--ink); font-weight:600; }
+  .title { font-weight:600; margin:2px 0; }
+  .first { color:var(--ink); opacity:.85; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+           overflow:hidden; white-space:pre-wrap; word-break:break-word; font-size:13px; }
+  .remove { font:inherit; font-size:12px; border:1px solid var(--err); color:var(--err); background:none;
+            border-radius:4px; padding:0 6px; cursor:pointer; }
+  .tag { font-size:11px; border:1px solid var(--line); border-radius:3px; padding:0 4px; }
+  main { overflow:auto; min-height:0; }
+  #empty { color:var(--muted); padding:40px; }
+  .head { position:sticky; top:0; background:var(--bg); border-bottom:1px solid var(--line);
+          padding:12px 20px; z-index:2; }
+  .head h2 { margin:0 0 4px; font-size:16px; }
+  .outline { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; max-height:84px; overflow:auto; }
+  .outline a { font-size:12px; text-decoration:none; color:var(--accent); border:1px solid var(--line);
+               border-radius:4px; padding:0 6px; }
+  .turns { padding:8px 20px 60px; max-width:1100px; }
+  .turn { margin:18px 0 26px; }
+  .prompt { background:var(--sel); border-left:3px solid var(--accent); padding:8px 12px; border-radius:4px;
+            white-space:pre-wrap; word-break:break-word; }
+  .turnmeta { font-size:12px; color:var(--muted); margin:4px 0 8px; display:flex; flex-wrap:wrap; gap:4px 12px; }
+  .text { white-space:pre-wrap; word-break:break-word; margin:8px 0; }
+  .text.md { white-space:normal; }
+  .md p, .md ul, .md ol, .md pre, .md table, .md blockquote { margin:6px 0; }
+  .md h1, .md h2, .md h3, .md h4 { margin:10px 0 4px; font-size:15px; }
+  .md h1 { font-size:17px; } .md h2 { font-size:16px; }
+  .md ul, .md ol { padding-left:22px; }
+  .md code { font:12px ui-monospace, monospace; background:var(--tool); padding:0 3px; border-radius:3px; }
+  .md pre { background:var(--tool); padding:6px 10px; border-radius:4px; overflow:auto; white-space:pre; }
+  .md pre code { background:none; padding:0; }
+  .md table { border-collapse:collapse; font-size:13px; }
+  .md th, .md td { border:1px solid var(--line); padding:2px 6px; text-align:left; }
+  .md blockquote { border-left:3px solid var(--line); padding-left:10px; color:var(--muted); }
+  .md a { color:var(--accent); }
+  details.tool { background:var(--tool); border-radius:4px; margin:4px 0; font-size:13px; }
+  details.tool summary { padding:4px 8px; cursor:pointer; display:flex; gap:8px; align-items:baseline; }
+  details.tool summary .n { font-weight:600; font-family:ui-monospace, monospace; }
+  details.tool summary .d { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  details.tool summary .t { color:var(--muted); font-size:12px; }
+  details.tool.err summary .n { color:var(--err); }
+  details.tool pre { margin:0; padding:6px 10px; border-top:1px solid var(--line); white-space:pre-wrap;
+                     word-break:break-word; font:12px/1.4 ui-monospace, monospace; max-height:420px; overflow:auto; }
+  details.tool .lbl { font-size:11px; color:var(--muted); padding:4px 10px 0; }
+  .compaction { text-align:center; color:var(--muted); font-size:12px; margin:10px 0;
+                border-top:1px dashed var(--line); padding-top:4px; }
+  .tools-toggle { font-size:12px; }
+  .hide-tools details.tool { display:none; }
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Recorded sessions</h1>
+    <input type="search" id="filter" placeholder="Filter (title, first prompt, id)">
+    <div class="sortbar">Sort:
+      <button data-sort="start" class="on">date</button>
+      <button data-sort="size">size</button>
+      <button data-sort="cost">cost</button>
+      <button data-sort="prompts">prompts</button>
+      <span id="count"></span>
+      <button id="stop" title="Stop the viewer server">stop</button>
+    </div>
+  </header>
+  <div id="list">Loading…</div>
+</aside>
+<main id="main"><div id="empty">Pick a session on the left.</div></main>
+
+<script>
+let sessions = [], sortKey = "start", current = null;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag);
+  if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmtDate = iso => iso ? new Date(iso).toLocaleString("en-GB",
+  {weekday:"short", day:"2-digit", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit"}) : "?";
+// end date: time only when the session ends the day it started
+const fmtEnd = (a, b) => !b ? "?" : a && new Date(a).toDateString() === new Date(b).toDateString()
+  ? new Date(b).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"}) : fmtDate(b);
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit", second:"2-digit"}) : "";
+const fmtBytes = n => n >= 1e6 ? (n/1e6).toFixed(1) + " MB" : n >= 1e3 ? Math.round(n/1e3) + " kB" : n + " B";
+const fmtCost = c => c ? "$" + c.toFixed(2) : "—";
+const fmtTok = n => n >= 1e6 ? (n/1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n/1e3) + "k" : String(n);
+function fmtDur(a, b) {
+  if (!a || !b) return "";
+  let s = Math.round((new Date(b) - new Date(a)) / 1000);
+  if (s < 60) return s + " s";
+  const m = Math.round(s / 60);
+  return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0");
+}
+const plural = (n, w) => n + " " + w + (n > 1 ? "s" : "");
+const fmtMs = ms => ms == null ? "" : ms < 1000 ? ms + " ms" : (ms/1000).toFixed(1) + " s";
+
+// Minimal markdown: fences, headings, lists, tables, quotes, rules, inline code/bold/italic/links.
+// Everything is HTML-escaped first, so transcript text cannot inject markup.
+const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function inline(t) {
+  const codes = [];
+  t = esc(t).replace(/`([^`]+)`/g, (_, c) => "\u0000" + (codes.push(c) - 1) + "\u0000");
+  t = t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[i] + "</code>");
+}
+function markdown(src) {
+  const lines = src.split("\n"), out = [];
+  const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i];
+    let m;
+    if ((m = l.match(/^\s*```/))) {
+      const code = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
+      i++; out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+    } else if ((m = l.match(/^(#{1,6})\s+(.*)/))) {
+      const n = Math.min(m[1].length, 4); out.push("<h" + n + ">" + inline(m[2]) + "</h" + n + ">"); i++;
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push("<hr>"); i++; }
+    else if (/^\s*\|/.test(l) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])) {
+      let h = "<table><tr>" + cells(l).map(c => "<th>" + inline(c) + "</th>").join("") + "</tr>"; i += 2;
+      while (i < lines.length && /^\s*\|/.test(lines[i]))
+        h += "<tr>" + cells(lines[i++]).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>";
+      out.push(h + "</table>");
+    } else if (/^\s*>/.test(l)) {
+      const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push("<blockquote>" + markdown(q.join("\n")) + "</blockquote>");
+    } else if ((m = l.match(/^\s*([-*+]|\d+[.)])\s+/))) {
+      const tag = /\d/.test(m[1]) ? "ol" : "ul", items = [];
+      while (i < lines.length && (m = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)/))) {
+        let item = m[2]; i++;
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) item += " " + lines[i++].trim();
+        items.push("<li>" + inline(item) + "</li>");
+      }
+      out.push("<" + tag + ">" + items.join("") + "</" + tag + ">");
+    } else if (!l.trim()) i++;
+    else {
+      const p = [];
+      while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>|\||([-*+]|\d+[.)])\s)/.test(lines[i])) p.push(lines[i++]);
+      if (!p.length) p.push(lines[i++]);
+      out.push("<p>" + p.map(inline).join("<br>") + "</p>");
+    }
+  }
+  return out.join("");
+}
+const mdBlock = text => { const d = el("div", "text md"); d.innerHTML = markdown(text); return d; };
+
+function renderList() {
+  const q = document.getElementById("filter").value.toLowerCase();
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  const shown = sessions
+    .filter(s => !q || [s.id, s.title, s.first_prompt].some(v => v && v.toLowerCase().includes(q)))
+    .sort((a, b) => sortKey === "start" ? (b.start || "").localeCompare(a.start || "") : (b[sortKey] || 0) - (a[sortKey] || 0));
+  document.getElementById("count").textContent = shown.length + " / " + sessions.length;
+  for (const s of shown) {
+    const row = el("div", "s" + (current === s.id ? " sel" : ""));
+    row.onclick = () => { location.hash = s.id; };
+    const ids = el("div", "meta");
+    ids.append(el("b", null, fmtDate(s.start) + " → " + fmtEnd(s.start, s.end)), el("span", null, s.id.slice(0, 8) + "-..."));
+    row.append(ids);
+    const meta = el("div", "meta");
+    meta.append(el("span", null, fmtBytes(s.size)), el("span", null, plural(s.prompts, "prompt")),
+                el("span", null, plural(s.tool_calls, "tool")), el("span", null, fmtCost(s.cost)));
+    if (s.archived) meta.append(el("span", "tag", "archived"));
+    if (!s.has_transcript) meta.append(el("span", "tag", "no transcript"));
+    if (!s.has_telemetry) meta.append(el("span", "tag", "no telemetry"));
+    row.append(meta);
+    if (s.title) row.append(el("div", "title", s.title));
+    row.append(el("div", "first", s.first_prompt || "(no prompt)"));
+    list.append(row);
+  }
+}
+
+function toolItem(it) {
+  const d = el("details", "tool" + (it.error ? " err" : ""));
+  const sum = el("summary");
+  sum.append(el("span", "n", it.name), el("span", "d", it.summary || ""),
+             el("span", "t", [fmtMs(it.duration_ms), fmtTime(it.time)].filter(Boolean).join(" · ")));
+  d.append(sum);
+  d.addEventListener("toggle", () => {
+    if (!d.open || d.dataset.filled) return;
+    d.dataset.filled = 1;
+    d.append(el("div", "lbl", "input"), el("pre", null, it.input));
+    if (it.result != null) d.append(el("div", "lbl", it.error ? "error" : "result"), el("pre", null, it.result));
+  });
+  return d;
+}
+
+function renderSession(data) {
+  const s = data.summary, main = document.getElementById("main");
+  main.replaceChildren();
+  const head = el("div", "head");
+  head.append(el("h2", null, s.title || (s.first_prompt || "").slice(0, 100) || s.id));
+  const meta = el("div", "meta");
+  meta.append(el("b", null, fmtDate(s.start) + " → " + fmtEnd(s.start, s.end)), el("span", null, fmtDur(s.start, s.end)),
+              el("span", null, fmtBytes(s.size)), el("span", null, plural(s.prompts, "prompt")),
+              el("span", null, plural(s.tool_calls, "tool")), el("span", null, s.api_calls + " model calls"),
+              el("span", null, fmtCost(s.cost)), el("span", null, s.id));
+  const toggle = el("label", "tools-toggle");
+  const cb = el("input"); cb.type = "checkbox"; cb.checked = true;
+  cb.onchange = () => turns.classList.toggle("hide-tools", cb.checked);
+  toggle.append(cb, " hide tools");
+  const rm = el("button", "remove", "remove");
+  rm.onclick = () => removeSession(s);
+  meta.append(toggle, rm);
+  head.append(meta);
+  const outline = el("div", "outline");
+  head.append(outline);
+  main.append(head);
+
+  const turns = el("div", "turns hide-tools");
+  data.turns.forEach((t, i) => {
+    const box = el("div", "turn"); box.id = "t" + (i + 1);
+    const link = el("a", null, String(i + 1));
+    link.href = "#" + s.id + "/" + (i + 1); link.title = t.prompt.slice(0, 200);
+    outline.append(link);
+    box.append(el("div", "prompt", t.prompt));
+    const tm = el("div", "turnmeta");
+    tm.append(el("b", null, "#" + (i + 1) + " " + fmtTime(t.time)), el("span", null, fmtDur(t.time, t.end)));
+    const nTools = t.items.filter(x => x.kind === "tool").length;
+    if (nTools) tm.append(el("span", null, plural(nTools, "tool")));
+    if (t.telemetry) {
+      const k = t.telemetry;
+      tm.append(el("span", null, fmtCost(k.cost)), el("span", null, plural(k.api_calls, "call")),
+                el("span", null, "in " + fmtTok(k.input) + " · out " + fmtTok(k.output) +
+                   " · cache " + fmtTok(k.cache_read) + "/" + fmtTok(k.cache_write)));
+    }
+    box.append(tm);
+    for (const it of t.items) {
+      if (it.kind === "text") box.append(mdBlock(it.text));
+      else if (it.kind === "tool") box.append(toolItem(it));
+      else if (it.kind === "compaction") box.append(el("div", "compaction", "context compacted " + fmtTime(it.time)));
+    }
+    turns.append(box);
+  });
+  if (!data.turns.length) turns.append(el("div", "text", "No prompt in this session."));
+  main.append(turns);
+}
+
+async function route() {
+  const [sid, turn] = location.hash.slice(1).split("/");
+  if (!sid) return;
+  if (sid !== current) {
+    current = sid;
+    renderList();
+    document.getElementById("main").replaceChildren(el("div", null, "Loading…"));
+    const r = await fetch("/api/session/" + sid);
+    if (!r.ok) { document.getElementById("main").replaceChildren(el("div", null, "Unknown session.")); return; }
+    renderSession(await r.json());
+  }
+  const target = turn ? document.getElementById("t" + turn) : null;
+  if (target) {  // below the sticky header, whatever its height
+    const main = document.getElementById("main"), head = main.querySelector(".head");
+    main.scrollTop += target.getBoundingClientRect().top - main.getBoundingClientRect().top - head.offsetHeight - 8;
+  }
+  else document.getElementById("main").scrollTop = 0;
+}
+
+document.getElementById("filter").oninput = renderList;
+document.querySelectorAll(".sortbar button[data-sort]").forEach(b => b.onclick = () => {
+  sortKey = b.dataset.sort;
+  document.querySelectorAll(".sortbar button[data-sort]").forEach(x => x.classList.toggle("on", x === b));
+  renderList();
+});
+async function removeSession(s) {
+  if (!confirm("Remove session " + s.id + "?\n(moved to trash/" + s.id + ".zip)")) return;
+  const r = await fetch("/api/session/" + s.id + "/remove", {method: "POST"});
+  if (!r.ok) { alert("Not removed: " + await r.text()); return; }
+  sessions = sessions.filter(x => x.id !== s.id);
+  current = null;
+  document.getElementById("main").replaceChildren(el("div", null, "Session removed."));
+  history.replaceState(null, "", location.pathname);
+  renderList();
+}
+
+document.getElementById("stop").onclick = async () => {
+  if (!confirm("Stop the viewer?")) return;
+  await fetch("/api/stop", {method: "POST"});
+  document.body.replaceChildren(el("div", null, "Viewer stopped. Restart: telemetry/session-viewer.py"));
+};
+
+window.addEventListener("hashchange", route);
+fetch("/api/sessions").then(r => r.json()).then(list => { sessions = list; renderList(); route(); });
+</script>
+</body>
+</html>
